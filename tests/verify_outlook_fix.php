@@ -149,13 +149,14 @@ $before = count($GLOBALS['__http_log']);
 $api = new API('cid', 'csecret');
 
 foreach ([false, '', null, new WP_Error(422, 'refresh failed')] as $badToken) {
+    $graceful = false;
     try {
         $result = $api->sendMime('FAKE-MIME', $badToken);
+        $graceful = is_wp_error($result);
     } catch (Throwable $e) {
-        // Current code crashes; fixed code returns WP_Error gracefully
-        $result = new WP_Error('exception', 'sendMime threw: ' . get_class($e));
+        // A crash is NOT a graceful refusal; count it as a failure.
     }
-    $allOk &= $pass('C: sendMime(' . gettype($badToken) . ') returns WP_Error', is_wp_error($result));
+    $allOk &= $pass('C: sendMime(' . gettype($badToken) . ') refuses without crashing', $graceful);
 }
 $allOk &= $pass('C: no HTTP request left the process', count($GLOBALS['__http_log']) === $before);
 
