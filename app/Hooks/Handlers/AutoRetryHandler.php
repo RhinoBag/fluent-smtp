@@ -1,0 +1,124 @@
+<?php
+
+namespace FluentMail\App\Hooks\Handlers;
+
+use FluentMail\App\Models\Logger;
+use FluentMail\Includes\Support\Arr;
+
+/**
+ * Automatically retries failed email sends with exponential backoff.
+ *
+ * A failed send (primary + fallback) is retried via WP-Cron single events,
+ * reusing the same code path as the manual "Retry" button. Failure
+ * notifications are held back until the final attempt has failed.
+ */
+class AutoRetryHandler
+{
+    const HOOK = 'fluentsmtp_auto_retry_email';
+
+    /* Never schedule when the log row already accumulated this many retries
+       (fallback attempts also increment the counter). */
+    const MAX_TOTAL_RETRIES = 5;
+
+    /* Rows older than this are notified instead of retried (seconds). */
+    const STALE_AFTER = 86400;
+
+    /* Sweep picks up cycles whose next attempt is overdue by this (seconds). */
+    const SWEEP_OVERDUE = 3600;
+
+    public function register()
+    {
+        add_action('fluentmail_email_sending_failed_no_fallback', array($this, 'maybeScheduleRetry'), 5, 3);
+        add_action(self::HOOK, array($this, 'executeRetry'), 10, 2);
+    }
+
+    public static function isEnabled()
+    {
+        $settings = fluentMailGetSettings();
+        return Arr::get($settings, 'misc.auto_retry_failed_emails') == 'yes';
+    }
+
+    public function maybeScheduleRetry($logId, $handler = null, $data = [])
+    {
+        if (!$logId || !self::isEnabled() || defined('FLUENTMAIL_EMAIL_TESTING')) {
+            return;
+        }
+
+        $row = $this->getLogRow($logId);
+
+        if (!$row || $row['status'] !== Logger::STATUS_FAILED) {
+            return;
+        }
+
+        if (Arr::get($row, 'extra.auto_retry')) {
+            // Already part of a retry cycle (including an exhausted one,
+            // when this action is re-fired for the final notification).
+            return;
+        }
+
+        if (intval($row['retries']) >= self::MAX_TOTAL_RETRIES) {
+            return;
+        }
+
+        $this->scheduleAttempt($logId, 1, $row);
+    }
+
+    protected function scheduleAttempt($logId, $attempt, array $row)
+    {
+        $delays = $this->getRetryDelays();
+        $delay = intval($delays[$attempt - 1]);
+        $timestamp = time() + $delay;
+
+        // Stamp before scheduling so a lost/failed schedule is sweep-visible.
+        $this->stampLog($row, array('attempt' => $attempt, 'next_at' => $timestamp));
+
+        wp_schedule_single_event($timestamp, self::HOOK, array(intval($logId), $attempt));
+    }
+
+    protected function getRetryDelays()
+    {
+        $delays = apply_filters('fluentmail_auto_retry_delays', array(120, 900, 3600));
+
+        if (!is_array($delays) || !$delays) {
+            $delays = array(120, 900, 3600);
+        }
+
+        return array_values($delays);
+    }
+
+    protected function getLogRow($logId)
+    {
+        $row = fluentMailDb()->table(FLUENT_MAIL_DB_PREFIX . 'email_logs')
+            ->where('id', intval($logId))
+            ->first();
+
+        if (!$row) {
+            return null;
+        }
+
+        $row = (array)$row;
+
+        if (!empty($row['extra']) && is_string($row['extra']) && is_serialized($row['extra'])) {
+            $row['extra'] = unserialize(trim($row['extra']), array('allowed_classes' => false));
+        }
+
+        return $row;
+    }
+
+    protected function stampLog(array $row, array $stamp)
+    {
+        $extra = isset($row['extra']) && is_array($row['extra']) ? $row['extra'] : array();
+        $existing = isset($extra['auto_retry']) && is_array($extra['auto_retry']) ? $extra['auto_retry'] : array();
+        $extra['auto_retry'] = array_merge($existing, $stamp);
+
+        (new Logger())->updateLog(array(
+            'extra'      => serialize($extra),
+            'updated_at' => current_time('mysql'),
+        ), array('id' => $row['id']));
+    }
+
+    public function executeRetry($logId, $attempt = 1)
+    {
+        // Implemented in a later commit.
+    }
+}

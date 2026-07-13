@@ -1,0 +1,80 @@
+<?php
+/**
+ * Standalone test runner. Each scenario executes in a fresh PHP process so
+ * define()d constants cannot leak between scenarios.
+ *
+ * Usage: php tests/retry/run_tests.php            # run all scenarios
+ *        php tests/retry/run_tests.php <scenario>  # run one (internal)
+ */
+
+$scenarios = [
+    'schedules_first_attempt',
+    'toggle_off_schedules_nothing',
+    'testing_constant_schedules_nothing',
+    'existing_stamp_schedules_nothing',
+    'hard_cap_schedules_nothing',
+];
+
+if (empty($argv[1])) {
+    $failed = 0;
+    foreach ($scenarios as $s) {
+        passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' ' . escapeshellarg($s), $code);
+        if ($code !== 0) { $failed++; }
+    }
+    echo $failed ? "\n{$failed} scenario(s) FAILED\n" : "\nAll scenarios passed.\n";
+    exit($failed ? 1 : 0);
+}
+
+require __DIR__ . '/bootstrap.php';
+$scenario = $argv[1];
+echo "--- {$scenario} ---\n";
+
+switch ($scenario) {
+
+    case 'schedules_first_attempt':
+        $GLOBALS['__rows'] = [7 => make_row(7)];
+        $h = new TestableAutoRetryHandler();
+        $h->maybeScheduleRetry(7);
+        expect('one event scheduled', count($GLOBALS['__scheduled']) === 1);
+        $ev = $GLOBALS['__scheduled'][0];
+        expect('hook name', $ev['hook'] === 'fluentsmtp_auto_retry_email');
+        expect('args are [7, 1]', $ev['args'] === [7, 1]);
+        expect('fires ~120s from now', abs($ev['ts'] - (time() + 120)) <= 2);
+        $stamp = $GLOBALS['__rows'][7]['extra']['auto_retry'];
+        expect('stamp attempt=1', $stamp['attempt'] === 1);
+        expect('stamp next_at ~ event ts', abs($stamp['next_at'] - $ev['ts']) <= 2);
+        finish();
+
+    case 'toggle_off_schedules_nothing':
+        $GLOBALS['__fm_settings']['misc']['auto_retry_failed_emails'] = 'no';
+        $GLOBALS['__rows'] = [7 => make_row(7)];
+        (new TestableAutoRetryHandler())->maybeScheduleRetry(7);
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        expect('row not stamped', !isset($GLOBALS['__rows'][7]['extra']['auto_retry']));
+        finish();
+
+    case 'testing_constant_schedules_nothing':
+        define('FLUENTMAIL_EMAIL_TESTING', true);
+        $GLOBALS['__rows'] = [7 => make_row(7)];
+        (new TestableAutoRetryHandler())->maybeScheduleRetry(7);
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        finish();
+
+    case 'existing_stamp_schedules_nothing':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['provider' => 'smtp', 'auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        (new TestableAutoRetryHandler())->maybeScheduleRetry(7);
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        finish();
+
+    case 'hard_cap_schedules_nothing':
+        $GLOBALS['__rows'] = [7 => make_row(7, ['retries' => 5])];
+        (new TestableAutoRetryHandler())->maybeScheduleRetry(7);
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        finish();
+
+    default:
+        fwrite(STDERR, "Unknown scenario: {$scenario}\n");
+        exit(1);
+}
