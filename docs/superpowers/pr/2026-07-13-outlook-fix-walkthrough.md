@@ -488,8 +488,11 @@ Title: **Fix Outlook sending with empty Bearer token after failed refresh (#265)
 > refresh request, a malformed/error token response, an empty/invalid token
 > reaching `sendMime()`, a regression check that a healthy refresh is
 > unaffected, and the error-message precedence. The script lives on our
-> fork (it is not part of this PR's diff):
+> fork (it is not part of this PR's diff, since this repo has no test
+> infrastructure to hook into):
 > https://github.com/RhinoBag/fluent-smtp/blob/fix/outlook-token-refresh/tests/verify_outlook_fix.php
+> — checkout that branch, then `php tests/verify_outlook_fix.php` (plain
+> PHP CLI, no WordPress or database needed).
 >
 > <details>
 > <summary>php tests/verify_outlook_fix.php — 12/12 PASS</summary>
