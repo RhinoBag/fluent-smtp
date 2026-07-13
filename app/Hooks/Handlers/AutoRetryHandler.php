@@ -155,8 +155,94 @@ class AutoRetryHandler
         ), array('id' => $row['id']));
     }
 
+    /**
+     * Cron callback: run one retry attempt for a failed email log row.
+     */
     public function executeRetry($logId, $attempt = 1)
     {
-        // Implemented in a later commit.
+        $row = $this->getLogRow($logId);
+
+        if (!$row || $row['status'] !== Logger::STATUS_FAILED) {
+            return; // Sent meanwhile or handled manually.
+        }
+
+        if (!self::isEnabled()) {
+            return; // Feature switched off mid-cycle: leave the row as-is.
+        }
+
+        $this->runResendAttempt($logId);
+
+        $row = $this->getLogRow($logId);
+
+        if (!$row || $row['status'] !== Logger::STATUS_FAILED) {
+            return; // Retry succeeded.
+        }
+
+        $delays = $this->getRetryDelays();
+
+        if ($attempt < count($delays) && intval($row['retries']) < self::MAX_TOTAL_RETRIES) {
+            $this->scheduleAttempt($logId, $attempt + 1, $row);
+            return;
+        }
+
+        $this->finishRetryCycle($row);
+    }
+
+    protected function runResendAttempt($logId)
+    {
+        try {
+            (new Logger())->resendEmailFromLog($logId, 'check_realtime');
+        } catch (\Exception $e) {
+            // A throwing attempt counts as a failed attempt; the row keeps
+            // its 'failed' status and the cycle continues.
+        }
+    }
+
+    /**
+     * Mark the retry cycle exhausted and release the held-back notification.
+     */
+    protected function finishRetryCycle(array $row)
+    {
+        $this->stampLog($row, array('exhausted' => true));
+
+        $handler = $this->resolveHandler($row);
+
+        if (!$handler) {
+            error_log('FluentSMTP auto-retry: no provider resolvable for final failure notification of log #' . $row['id']); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+            return;
+        }
+
+        do_action('fluentmail_email_sending_failed_no_fallback', $row['id'], $handler, $row);
+    }
+
+    /**
+     * The original in-memory handler object is gone in the cron process;
+     * resolve one from the log row's from address for notification formatting.
+     */
+    protected function resolveHandler(array $row)
+    {
+        $email = $this->extractEmailAddress(Arr::get($row, 'from', ''));
+
+        $handler = $email ? fluentMailGetProvider($email) : false;
+
+        if (!$handler) {
+            $default = fluentMailDefaultConnection();
+            if ($default && !empty($default['sender_email'])) {
+                $handler = fluentMailGetProvider($default['sender_email']);
+            }
+        }
+
+        return $handler;
+    }
+
+    protected function extractEmailAddress($from)
+    {
+        $from = html_entity_decode((string)$from, ENT_QUOTES);
+
+        if (preg_match('/<([^>]+)>/', $from, $matches)) {
+            return trim($matches[1]);
+        }
+
+        return trim($from);
     }
 }

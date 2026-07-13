@@ -21,6 +21,11 @@ $scenarios = [
     'will_retry_false_at_hard_cap',
     'will_retry_boundary_on_attempt_count',
     'scheduler_gate_suppresses_notification',
+    'execute_retry_success_stops_cycle',
+    'execute_retry_failure_schedules_next',
+    'execute_retry_final_failure_notifies',
+    'execute_retry_skips_resolved_row',
+    'extract_email_address_variants',
 ];
 
 if (empty($argv[1])) {
@@ -144,6 +149,71 @@ switch ($scenario) {
         $result = $scheduler->maybeSendNotification(7, null, []);
         expect('gate returns false', $result === false);
         expect('notification timestamp not recorded', !isset($GLOBALS['__options']['_fsmtp_last_notification_sent']));
+        finish();
+
+    case 'execute_retry_success_stops_cycle':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 1, 'next_at' => time()]],
+        ])];
+        $h = new TestableAutoRetryHandler();
+        $h->resendOutcome = 'sent';
+        $h->executeRetry(7, 1);
+        expect('no further event', count($GLOBALS['__scheduled']) === 0);
+        expect('no action fired', count($GLOBALS['__actions']) === 0);
+        expect('row is sent', $GLOBALS['__rows'][7]['status'] === 'sent');
+        finish();
+
+    case 'execute_retry_failure_schedules_next':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'retries' => 1,
+            'extra'   => ['auto_retry' => ['attempt' => 1, 'next_at' => time()]],
+        ])];
+        $h = new TestableAutoRetryHandler();
+        $h->resendOutcome = 'fail';
+        $h->executeRetry(7, 1);
+        expect('one event scheduled', count($GLOBALS['__scheduled']) === 1);
+        $ev = $GLOBALS['__scheduled'][0];
+        expect('args are [7, 2]', $ev['args'] === [7, 2]);
+        expect('fires ~900s from now', abs($ev['ts'] - (time() + 900)) <= 2);
+        expect('stamp attempt=2', $GLOBALS['__rows'][7]['extra']['auto_retry']['attempt'] === 2);
+        expect('no notification action', count($GLOBALS['__actions']) === 0);
+        finish();
+
+    case 'execute_retry_final_failure_notifies':
+        $GLOBALS['__provider'] = new stdClass(); // resolvable handler
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'retries' => 3,
+            'extra'   => ['auto_retry' => ['attempt' => 3, 'next_at' => time()]],
+        ])];
+        $h = new TestableAutoRetryHandler();
+        $h->resendOutcome = 'fail';
+        $h->executeRetry(7, 3);
+        expect('no further event', count($GLOBALS['__scheduled']) === 0);
+        expect('stamp exhausted', !empty($GLOBALS['__rows'][7]['extra']['auto_retry']['exhausted']));
+        expect('notification action fired once', count($GLOBALS['__actions']) === 1
+            && $GLOBALS['__actions'][0]['hook'] === 'fluentmail_email_sending_failed_no_fallback'
+            && $GLOBALS['__actions'][0]['args'][0] === 7);
+        expect('willRetry now false', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'execute_retry_skips_resolved_row':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'status' => 'sent',
+            'extra'  => ['auto_retry' => ['attempt' => 1, 'next_at' => time()]],
+        ])];
+        $h = new TestableAutoRetryHandler();
+        $h->executeRetry(7, 1);
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        expect('no action fired', count($GLOBALS['__actions']) === 0);
+        finish();
+
+    case 'extract_email_address_variants':
+        $h = new TestableAutoRetryHandler();
+        $m = new ReflectionMethod(get_class($h), 'extractEmailAddress');
+        $m->setAccessible(true);
+        expect('name-addr form', $m->invoke($h, 'Site <a@b.co>') === 'a@b.co');
+        expect('entity-encoded form', $m->invoke($h, 'Site &lt;a@b.co&gt;') === 'a@b.co');
+        expect('bare address', $m->invoke($h, 'a@b.co') === 'a@b.co');
         finish();
 
     default:
