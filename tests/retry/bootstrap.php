@@ -108,3 +108,42 @@ function finish()
 {
     exit(empty($GLOBALS['__failed']) ? 0 : 1);
 }
+
+function is_serialized($data)
+{
+    return is_string($data) && @unserialize(trim($data)) !== false;
+}
+
+function fluentMailDb()
+{
+    return new FakeDb();
+}
+
+/**
+ * Minimal stand-in for the plugin query builder, backed by $GLOBALS['__rows'].
+ * Supports exactly the chains AutoRetryHandler uses.
+ */
+class FakeDb
+{
+    private $id = null;
+
+    public function table($table) { return $this; }
+
+    public function where($key, $operator = null, $value = null)
+    {
+        if ($key === 'id') {
+            $this->id = ($value === null) ? $operator : $value;
+        }
+        return $this;
+    }
+
+    public function orderBy($field, $direction = 'ASC') { return $this; }
+    public function limit($limit) { return $this; }
+    public function get() { return array(); }
+
+    public function first()
+    {
+        $id = $this->id;
+        return isset($GLOBALS['__rows'][$id]) ? (object)$GLOBALS['__rows'][$id] : null;
+    }
+}

@@ -18,6 +18,9 @@ $scenarios = [
     'will_retry_false_when_sent',
     'will_retry_false_when_toggle_off',
     'will_retry_false_without_stamp',
+    'will_retry_false_at_hard_cap',
+    'will_retry_boundary_on_attempt_count',
+    'scheduler_gate_suppresses_notification',
 ];
 
 if (empty($argv[1])) {
@@ -112,6 +115,35 @@ switch ($scenario) {
     case 'will_retry_false_without_stamp':
         $GLOBALS['__rows'] = [7 => make_row(7)];
         expect('willRetry false', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'will_retry_false_at_hard_cap':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'retries' => 5,
+            'extra'   => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        expect('willRetry false at retries hard cap', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'will_retry_boundary_on_attempt_count':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 3, 'next_at' => time() + 60]],
+        ])];
+        expect('willRetry true at last attempt (3 of 3)', TestableAutoRetryHandler::willRetry(7) === true);
+        $GLOBALS['__rows'][7]['extra']['auto_retry']['attempt'] = 4;
+        expect('willRetry false beyond attempt budget', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'scheduler_gate_suppresses_notification':
+        // Integration: the REAL AutoRetryHandler::willRetry chain (via FakeDb)
+        // must make SchedulerHandler::maybeSendNotification bail silently.
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        $scheduler = new \FluentMail\App\Hooks\Handlers\SchedulerHandler();
+        $result = $scheduler->maybeSendNotification(7, null, []);
+        expect('gate returns false', $result === false);
+        expect('notification timestamp not recorded', !isset($GLOBALS['__options']['_fsmtp_last_notification_sent']));
         finish();
 
     default:
