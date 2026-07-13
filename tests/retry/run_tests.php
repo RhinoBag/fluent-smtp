@@ -29,6 +29,7 @@ $scenarios = [
     'sweep_retries_overdue_young_row',
     'sweep_notifies_stale_row',
     'sweep_ignores_not_overdue_and_exhausted',
+    'sweep_skips_row_with_pending_event',
 ];
 
 if (empty($argv[1])) {
@@ -264,6 +265,23 @@ switch ($scenario) {
         (new TestableAutoRetryHandler())->sweepStrandedRetries();
         expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
         expect('nothing fired', count($GLOBALS['__actions']) === 0);
+        finish();
+
+    case 'sweep_skips_row_with_pending_event':
+        $row = make_row(7, [
+            'retries'    => 1,
+            'created_at' => gmdate('Y-m-d H:i:s', time() - 3 * 3600),
+            'extra'      => ['auto_retry' => ['attempt' => 2, 'next_at' => time() - 2 * 3600]],
+        ]);
+        $GLOBALS['__rows'] = [7 => $row];
+        $GLOBALS['__sweep_rows'] = [$row];
+        // The original event still sits in the cron queue; WP-Cron is merely behind.
+        $GLOBALS['__scheduled'][] = ['ts' => time() - 2 * 3600, 'hook' => 'fluentsmtp_auto_retry_email', 'args' => [7, 2]];
+        $h = new TestableAutoRetryHandler();
+        $h->resendOutcome = 'fail';
+        $h->sweepStrandedRetries();
+        expect('no additional event scheduled', count($GLOBALS['__scheduled']) === 1);
+        expect('no action fired', count($GLOBALS['__actions']) === 0);
         finish();
 
     default:

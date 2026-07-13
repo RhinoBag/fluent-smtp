@@ -21,6 +21,14 @@ function wp_schedule_single_event($timestamp, $hook, $args = []) {
     $GLOBALS['__scheduled'][] = ['ts' => $timestamp, 'hook' => $hook, 'args' => $args];
     return true;
 }
+function wp_next_scheduled($hook, $args = array()) {
+    foreach ($GLOBALS['__scheduled'] as $ev) {
+        if ($ev['hook'] === $hook && $ev['args'] === $args) {
+            return $ev['ts'];
+        }
+    }
+    return false;
+}
 function get_option($k, $d = false) { return isset($GLOBALS['__options'][$k]) ? $GLOBALS['__options'][$k] : $d; }
 function update_option($k, $v) { $GLOBALS['__options'][$k] = $v; return true; }
 function current_time($type) { return $type === 'timestamp' ? time() : gmdate('Y-m-d H:i:s'); }

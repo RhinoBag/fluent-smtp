@@ -26,8 +26,11 @@ manual retry.
   `fluentmail_email_sending_failed_no_fallback` action (priority 5) and
   schedules `fluentsmtp_auto_retry_email` single events per log row.
 - Retries reuse `Logger::resendEmailFromLog($id, 'check_realtime')` — the
-  exact code path behind the manual Retry button — so routing, fallback and
-  log-status semantics are unchanged.
+  exact code path behind the manual Retry button — so log-status semantics
+  match the manual Retry button exactly. Like the manual Retry button, a
+  retry attempt is routed via the sender's primary connection — the fallback
+  connection is not re-invoked mid-retry (a row only enters the retry cycle
+  after primary and fallback have both failed).
 - Retry state (attempt number, next-due timestamp) is stamped into the log
   row's existing `extra` blob; the existing `retries` column keeps counting
   attempts. **No schema changes, no new endpoints, no new log status.**
@@ -40,6 +43,24 @@ manual retry.
 - Guards: manual-retry races (row re-checked before each attempt), test
   emails excluded, hard cap of 5 total recorded retries, exhausted cycles
   can't be re-entered.
+
+## Known limitations
+
+- Retry attempts reuse the existing resend path, which defines the
+  `FLUENTMAIL_LOG_OFF` constant for the remainder of the PHP process — exactly
+  as the manual Retry button does in its admin-ajax request. In a WP-Cron
+  spawn this means an unrelated email sent later in that same spawn is not
+  logged. Threading this through `resendEmailFromLog()` as a parameter instead
+  of a constant would remove the limitation; I kept this PR surgical, but I'm
+  happy to include that change here or as a follow-up.
+- Disabling the toggle mid-cycle stops pending retries; since the
+  first-failure notification was held back, that email's failure is then
+  visible only in the email log. Re-enabling within 7 days lets the daily
+  sweep resume stranded cycles.
+- With the feature enabled, `fluentmail_email_sending_failed_no_fallback`
+  fires both at the original failure (as today) and once more when the retry
+  cycle exhausts, so third-party listeners of that action see a second
+  invocation per exhausted email.
 
 ## Relationship to PR #311
 

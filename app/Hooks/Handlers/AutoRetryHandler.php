@@ -195,6 +195,7 @@ class AutoRetryHandler
         } catch (\Exception $e) {
             // A throwing attempt counts as a failed attempt; the row keeps
             // its 'failed' status and the cycle continues.
+            error_log('FluentSMTP auto-retry attempt failed for log #' . intval($logId) . ': ' . $e->getMessage()); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
         }
     }
 
@@ -278,6 +279,12 @@ class AutoRetryHandler
                 continue; // Not overdue (or malformed): leave to the scheduled event.
             }
 
+            $attempt = intval(Arr::get($stamp, 'attempt', 1));
+
+            if (wp_next_scheduled(self::HOOK, array(intval($row['id']), $attempt))) {
+                continue; // The event still exists; WP-Cron is merely behind.
+            }
+
             $createdAt = strtotime($row['created_at'] . ' UTC');
 
             if ($createdAt && (time() - $createdAt) > self::STALE_AFTER) {
@@ -286,7 +293,7 @@ class AutoRetryHandler
                 continue;
             }
 
-            $this->executeRetry($row['id'], intval(Arr::get($stamp, 'attempt', 1)));
+            $this->executeRetry($row['id'], $attempt);
         }
     }
 
