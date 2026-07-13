@@ -26,6 +26,9 @@ $scenarios = [
     'execute_retry_final_failure_notifies',
     'execute_retry_skips_resolved_row',
     'extract_email_address_variants',
+    'sweep_retries_overdue_young_row',
+    'sweep_notifies_stale_row',
+    'sweep_ignores_not_overdue_and_exhausted',
 ];
 
 if (empty($argv[1])) {
@@ -214,6 +217,53 @@ switch ($scenario) {
         expect('name-addr form', $m->invoke($h, 'Site <a@b.co>') === 'a@b.co');
         expect('entity-encoded form', $m->invoke($h, 'Site &lt;a@b.co&gt;') === 'a@b.co');
         expect('bare address', $m->invoke($h, 'a@b.co') === 'a@b.co');
+        finish();
+
+    case 'sweep_retries_overdue_young_row':
+        // Cycle stamped for attempt 2, event lost 2h ago; row is 3h old.
+        $row = make_row(7, [
+            'retries'    => 1,
+            'created_at' => gmdate('Y-m-d H:i:s', time() - 3 * 3600),
+            'extra'      => ['auto_retry' => ['attempt' => 2, 'next_at' => time() - 2 * 3600]],
+        ]);
+        $GLOBALS['__rows'] = [7 => $row];
+        $GLOBALS['__sweep_rows'] = [$row];
+        $h = new TestableAutoRetryHandler();
+        $h->resendOutcome = 'fail';
+        $h->sweepStrandedRetries();
+        // executeRetry(7, 2) ran: failed again -> attempt 3 scheduled
+        expect('next attempt scheduled', count($GLOBALS['__scheduled']) === 1
+            && $GLOBALS['__scheduled'][0]['args'] === [7, 3]);
+        finish();
+
+    case 'sweep_notifies_stale_row':
+        $GLOBALS['__provider'] = new stdClass();
+        $row = make_row(7, [
+            'retries'    => 1,
+            'created_at' => gmdate('Y-m-d H:i:s', time() - 30 * 3600), // > 24h old
+            'extra'      => ['auto_retry' => ['attempt' => 2, 'next_at' => time() - 20 * 3600]],
+        ]);
+        $GLOBALS['__rows'] = [7 => $row];
+        $GLOBALS['__sweep_rows'] = [$row];
+        (new TestableAutoRetryHandler())->sweepStrandedRetries();
+        expect('no retry scheduled', count($GLOBALS['__scheduled']) === 0);
+        expect('stamp exhausted', !empty($GLOBALS['__rows'][7]['extra']['auto_retry']['exhausted']));
+        expect('notification fired', count($GLOBALS['__actions']) === 1
+            && $GLOBALS['__actions'][0]['hook'] === 'fluentmail_email_sending_failed_no_fallback');
+        finish();
+
+    case 'sweep_ignores_not_overdue_and_exhausted':
+        $rowPending = make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 300]], // not yet due
+        ]);
+        $rowExhausted = make_row(8, [
+            'extra' => ['auto_retry' => ['attempt' => 3, 'next_at' => time() - 7200, 'exhausted' => true]],
+        ]);
+        $GLOBALS['__rows'] = [7 => $rowPending, 8 => $rowExhausted];
+        $GLOBALS['__sweep_rows'] = [$rowPending, $rowExhausted];
+        (new TestableAutoRetryHandler())->sweepStrandedRetries();
+        expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        expect('nothing fired', count($GLOBALS['__actions']) === 0);
         finish();
 
     default:

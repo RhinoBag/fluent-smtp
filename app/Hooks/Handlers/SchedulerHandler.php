@@ -26,6 +26,10 @@ class SchedulerHandler
     {
         $this->deleteOldEmails();
         $this->sendDailyDigest();
+
+        // Runs last: retry attempts define FLUENTMAIL_LOG_OFF, which would
+        // otherwise suppress logging of the digest email above.
+        (new AutoRetryHandler())->sweepStrandedRetries();
     }
 
     private function deleteOldEmails()

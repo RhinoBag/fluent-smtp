@@ -245,4 +245,59 @@ class AutoRetryHandler
 
         return trim($from);
     }
+
+    /**
+     * Safety net, run from the existing daily scheduled task: rescue retry
+     * cycles whose WP-Cron single event was lost, so no email ends up
+     * neither retried nor notified.
+     */
+    public function sweepStrandedRetries()
+    {
+        if (!self::isEnabled()) {
+            return;
+        }
+
+        $rows = $this->querySweepCandidates();
+
+        foreach ($rows as $rowObj) {
+            $row = $this->getLogRow(is_object($rowObj) ? $rowObj->id : $rowObj['id']);
+
+            if (!$row || $row['status'] !== Logger::STATUS_FAILED) {
+                continue;
+            }
+
+            $stamp = Arr::get($row, 'extra.auto_retry');
+
+            if (!$stamp || !empty($stamp['exhausted'])) {
+                continue;
+            }
+
+            $nextAt = intval(Arr::get($stamp, 'next_at', 0));
+
+            if (!$nextAt || (time() - $nextAt) < self::SWEEP_OVERDUE) {
+                continue; // Not overdue (or malformed): leave to the scheduled event.
+            }
+
+            $createdAt = strtotime($row['created_at'] . ' UTC');
+
+            if ($createdAt && (time() - $createdAt) > self::STALE_AFTER) {
+                // Too old to be worth resending; release the notification.
+                $this->finishRetryCycle($row);
+                continue;
+            }
+
+            $this->executeRetry($row['id'], intval(Arr::get($stamp, 'attempt', 1)));
+        }
+    }
+
+    protected function querySweepCandidates()
+    {
+        return fluentMailDb()->table(FLUENT_MAIL_DB_PREFIX . 'email_logs')
+            ->where('status', Logger::STATUS_FAILED)
+            ->where('extra', 'LIKE', '%auto_retry%')
+            ->where('updated_at', '>', gmdate('Y-m-d H:i:s', time() - 7 * 86400))
+            ->orderBy('id', 'ASC')
+            ->limit(20)
+            ->get();
+    }
 }
