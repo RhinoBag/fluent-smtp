@@ -100,7 +100,12 @@ actual failing SMTP connection through the full retry cycle:
 Additionally, a standalone 22-scenario test suite covering scheduling,
 notification gating, retry execution (success/failure/exhaustion/race),
 address extraction, and the sweep logic passes against the exact code in this
-PR.
+PR. The suite is not part of this PR's diff (this repo has no test
+infrastructure to hook into); it lives on our fork if you want to run it
+against this branch locally:
+https://github.com/RhinoBag/fluent-smtp/tree/feature/auto-retry-failed-emails/tests/retry
+— checkout, then `php tests/retry/run_tests.php` (plain PHP CLI, no
+WordPress or database needed).
 
 <details>
 <summary>Trimmed evidence from the end-to-end run</summary>
