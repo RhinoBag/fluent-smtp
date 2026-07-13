@@ -1,6 +1,6 @@
 # Outlook token-refresh fix — reviewer walkthrough
 
-**Branch:** `fix/outlook-token-refresh` (HEAD `0a0f8be7`)
+**Branch:** `fix/outlook-token-refresh` (implementation HEAD `0a0f8be7`)
 **Upstream issue:** [WPManageNinja/fluent-smtp#265](https://github.com/WPManageNinja/fluent-smtp/issues/265)
 
 This document walks through the bug end-to-end: the symptom users report, the
@@ -160,8 +160,8 @@ if(is_wp_error($result)) {
 It takes whatever `WP_Error` `sendMime()` returned (real HTTP code 401,
 message `"Unauthorized"` from Defect 3) and **re-wraps it with a hardcoded
 code `422`**, keeping only the message string. That `WP_Error(422, "Unauthorized")`
-is exactly what gets logged and is exactly what issue #265 shows. Every
-digit and word in the reported log line is now accounted for by a specific
+is exactly what gets logged and is exactly what issue #265 shows. The code
+and message of the reported log line are each accounted for by a specific
 line of code.
 
 ---
@@ -487,7 +487,9 @@ Title: **Fix Outlook sending with empty Bearer token after failed refresh (#265)
 > and `API` classes against stubbed WordPress functions, covering: a failed
 > refresh request, a malformed/error token response, an empty/invalid token
 > reaching `sendMime()`, a regression check that a healthy refresh is
-> unaffected, and the error-message precedence.
+> unaffected, and the error-message precedence. The script lives on our
+> fork (it is not part of this PR's diff):
+> https://github.com/RhinoBag/fluent-smtp/blob/fix/outlook-token-refresh/tests/verify_outlook_fix.php
 >
 > <details>
 > <summary>php tests/verify_outlook_fix.php — 12/12 PASS</summary>
@@ -519,3 +521,8 @@ Title: **Fix Outlook sending with empty Bearer token after failed refresh (#265)
 > auth codes are rejected at connect time instead of being saved and
 > failing later, and send failures report Microsoft's actual error message
 > instead of a generic "Unauthorized."
+>
+> Deliberately out of scope (possible follow-up if you're interested):
+> proactive Outlook token renewal on a cron, mirroring the existing
+> `fluentsmtp_renew_gmail_token` pattern, so the refresh happens off the
+> send path in the first place.
