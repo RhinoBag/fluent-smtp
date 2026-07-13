@@ -63,6 +63,44 @@ class AutoRetryHandler
         $this->scheduleAttempt($logId, 1, $row);
     }
 
+    /**
+     * Whether failure notifications should stay silent for this log row
+     * because an auto-retry attempt is still pending.
+     *
+     * Called from SchedulerHandler::maybeSendNotification at hook priority 10;
+     * maybeScheduleRetry (priority 5) has already stamped the row by then.
+     */
+    public static function willRetry($logId)
+    {
+        // @phpstan-ignore-next-line (new static() for late-static-binding test seams)
+        return (new static())->checkWillRetry($logId);
+    }
+
+    protected function checkWillRetry($logId)
+    {
+        if (!$logId || !self::isEnabled()) {
+            return false;
+        }
+
+        $row = $this->getLogRow($logId);
+
+        if (!$row || $row['status'] !== Logger::STATUS_FAILED) {
+            return false;
+        }
+
+        $stamp = Arr::get($row, 'extra.auto_retry');
+
+        if (!$stamp || !empty($stamp['exhausted'])) {
+            return false;
+        }
+
+        if (intval($row['retries']) >= self::MAX_TOTAL_RETRIES) {
+            return false;
+        }
+
+        return intval(Arr::get($stamp, 'attempt', 0)) <= count($this->getRetryDelays());
+    }
+
     protected function scheduleAttempt($logId, $attempt, array $row)
     {
         $delays = $this->getRetryDelays();

@@ -13,6 +13,11 @@ $scenarios = [
     'testing_constant_schedules_nothing',
     'existing_stamp_schedules_nothing',
     'hard_cap_schedules_nothing',
+    'will_retry_true_when_cycle_pending',
+    'will_retry_false_when_exhausted',
+    'will_retry_false_when_sent',
+    'will_retry_false_when_toggle_off',
+    'will_retry_false_without_stamp',
 ];
 
 if (empty($argv[1])) {
@@ -72,6 +77,41 @@ switch ($scenario) {
         $GLOBALS['__rows'] = [7 => make_row(7, ['retries' => 5])];
         (new TestableAutoRetryHandler())->maybeScheduleRetry(7);
         expect('nothing scheduled', count($GLOBALS['__scheduled']) === 0);
+        finish();
+
+    case 'will_retry_true_when_cycle_pending':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        expect('willRetry true', TestableAutoRetryHandler::willRetry(7) === true);
+        finish();
+
+    case 'will_retry_false_when_exhausted':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 3, 'next_at' => time() - 60, 'exhausted' => true]],
+        ])];
+        expect('willRetry false', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'will_retry_false_when_sent':
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'status' => 'sent',
+            'extra'  => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        expect('willRetry false', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'will_retry_false_when_toggle_off':
+        $GLOBALS['__fm_settings']['misc']['auto_retry_failed_emails'] = 'no';
+        $GLOBALS['__rows'] = [7 => make_row(7, [
+            'extra' => ['auto_retry' => ['attempt' => 1, 'next_at' => time() + 60]],
+        ])];
+        expect('willRetry false', TestableAutoRetryHandler::willRetry(7) === false);
+        finish();
+
+    case 'will_retry_false_without_stamp':
+        $GLOBALS['__rows'] = [7 => make_row(7)];
+        expect('willRetry false', TestableAutoRetryHandler::willRetry(7) === false);
         finish();
 
     default:

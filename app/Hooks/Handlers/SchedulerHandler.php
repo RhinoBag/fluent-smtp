@@ -258,6 +258,12 @@ class SchedulerHandler
 
     public function maybeSendNotification($rowId, $handler, $logData = [])
     {
+        if (AutoRetryHandler::willRetry($rowId)) {
+            // An auto-retry attempt is pending; notify only if the final
+            // attempt also fails (AutoRetryHandler re-fires this action then).
+            return false;
+        }
+
         $lastNotificationSent = get_option('_fsmtp_last_notification_sent');
         if ($lastNotificationSent && (time() - $lastNotificationSent) < 60) {
             return false;
