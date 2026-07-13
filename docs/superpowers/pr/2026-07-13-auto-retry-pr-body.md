@@ -97,7 +97,7 @@ actual failing SMTP connection through the full retry cycle:
   Settings → General Settings, toggles in both directions, and both states
   persist to the `fluentmail-settings` option across a page reload.
 
-Additionally, a standalone 21-scenario test suite covering scheduling,
+Additionally, a standalone 22-scenario test suite covering scheduling,
 notification gating, retry execution (success/failure/exhaustion/race),
 address extraction, and the sweep logic passes against the exact code in this
 PR.

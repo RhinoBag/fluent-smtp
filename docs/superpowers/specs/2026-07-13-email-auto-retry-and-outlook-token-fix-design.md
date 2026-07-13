@@ -65,7 +65,7 @@ cron fires fluentsmtp_auto_retry_email ($logId, $attempt)
 
 ### Retry execution details
 
-- `Logger::resendEmailFromLog($id, 'check_realtime')` is reused verbatim: it rebuilds the email from the log, calls `wp_mail()` (full routing incl. fallback), keeps status `failed` on failure / sets `sent` on success, and increments `retries`. It defines `FLUENTMAIL_LOG_OFF` for the request, so a failed retry attempt cannot recursively fire the failure action — no retry loops by construction.
+- `Logger::resendEmailFromLog($id, 'check_realtime')` is reused verbatim: it rebuilds the email from the log, calls `wp_mail()` (routed via the sender's primary connection, matching manual-Retry semantics), keeps status `failed` on failure / sets `sent` on success, and increments `retries`. It defines `FLUENTMAIL_LOG_OFF` for the request, so a failed retry attempt cannot recursively fire the failure action — no retry loops by construction.
 - For the final notification, the original in-memory handler object does not exist in the cron process. `executeRetry` resolves it via `fluentMailGetProvider()` from the log row's `from` address (decode HTML entities first — see PR #311's bug of passing `$this`, a `SchedulerHandler` with no `getSetting()`, causing a fatal in cron). If no provider resolves (connection deleted), fall back to the default connection's handler so notification formatting still works.
 - Delays: `apply_filters('fluentmail_auto_retry_delays', [120, 900, 3600])`; `maxAttempts = count($delays)`.
 
